@@ -1,4 +1,4 @@
-package migrator
+package migrations
 
 import (
 	"database/sql"
@@ -9,8 +9,12 @@ import (
 	"go.uber.org/zap"
 )
 
-//go:embed ../db/migrations/*.sql
-var embeddedMigrations embed.FS
+//go:embed *.sql
+var FS embed.FS
+
+type Runner interface {
+	Up(db *sql.DB) error
+}
 
 type Migrator struct {
 	logger *zap.Logger
@@ -26,9 +30,9 @@ func (m *Migrator) Up(db *sql.DB) error {
 	if err := goose.SetDialect("postgres"); err != nil {
 		return fmt.Errorf("failed to set dialect: %w", err)
 	}
-	goose.SetBaseFS(embeddedMigrations)
+	goose.SetBaseFS(FS)
 
-	dir := "../db/migrations"
+	const dir = "."
 	m.logger.Info("running_migrations", zap.String("dir", dir))
 	if err := goose.Up(db, dir); err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
@@ -38,5 +42,7 @@ func (m *Migrator) Up(db *sql.DB) error {
 }
 
 func Module() fx.Option {
-	return fx.Provide(NewMigrator)
+	return fx.Provide(func(l *zap.Logger) Runner {
+		return NewMigrator(l)
+	})
 }
