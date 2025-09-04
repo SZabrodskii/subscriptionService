@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go.uber.org/fx"
@@ -17,12 +18,12 @@ func Provide() fx.Option {
 }
 
 type SubscriptionRepository interface {
-	Create(sub *model.Subscription) error
-	GetByID(id string) (*model.Subscription, error)
-	Update(sub *model.Subscription) error
-	Delete(id string) error
-	GetAll(filter SubscriptionFilter) ([]*model.Subscription, int64, error)
-	GetSum(filter SumFilter) (int, error)
+	Create(ctx context.Context, sub *model.Subscription) error
+	GetByID(ctx context.Context, id string) (*model.Subscription, error)
+	Update(ctx context.Context, sub *model.Subscription) error
+	Delete(ctx context.Context, id string) error
+	GetAll(ctx context.Context, filter SubscriptionFilter) ([]*model.Subscription, int64, error)
+	GetSum(ctx context.Context, filter SumFilter) (int, error)
 }
 
 type PostgresSubscriptionRepository struct {
@@ -37,13 +38,13 @@ func NewSubscriptionRepository(db *gorm.DB, logger *zap.Logger) SubscriptionRepo
 	}
 }
 
-func (r *PostgresSubscriptionRepository) Create(sub *model.Subscription) error {
-	return r.db.Create(sub).Error
+func (r *PostgresSubscriptionRepository) Create(ctx context.Context, sub *model.Subscription) error {
+	return r.db.WithContext(ctx).Create(sub).Error
 }
 
-func (r *PostgresSubscriptionRepository) GetByID(id string) (*model.Subscription, error) {
+func (r *PostgresSubscriptionRepository) GetByID(ctx context.Context, id string) (*model.Subscription, error) {
 	var sub model.Subscription
-	err := r.db.First(&sub, "id = ?", id).Error
+	err := r.db.WithContext(ctx).First(&sub, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -53,8 +54,8 @@ func (r *PostgresSubscriptionRepository) GetByID(id string) (*model.Subscription
 	return &sub, nil
 }
 
-func (r *PostgresSubscriptionRepository) Update(sub *model.Subscription) error {
-	tx := r.db.Save(sub)
+func (r *PostgresSubscriptionRepository) Update(ctx context.Context, sub *model.Subscription) error {
+	tx := r.db.WithContext(ctx).Save(sub)
 	if tx.Error != nil {
 		return tx.Error
 	}
@@ -64,8 +65,8 @@ func (r *PostgresSubscriptionRepository) Update(sub *model.Subscription) error {
 	return nil
 }
 
-func (r *PostgresSubscriptionRepository) Delete(id string) error {
-	tx := r.db.Delete(&model.Subscription{}, "id = ?", id)
+func (r *PostgresSubscriptionRepository) Delete(ctx context.Context, id string) error {
+	tx := r.db.WithContext(ctx).Delete(&model.Subscription{}, "id = ?", id)
 	if tx.Error != nil {
 		return tx.Error
 	}
@@ -75,9 +76,9 @@ func (r *PostgresSubscriptionRepository) Delete(id string) error {
 	return nil
 }
 
-func (r *PostgresSubscriptionRepository) GetAll(filter SubscriptionFilter) ([]*model.Subscription, int64, error) {
+func (r *PostgresSubscriptionRepository) GetAll(ctx context.Context, filter SubscriptionFilter) ([]*model.Subscription, int64, error) {
 	var subs []*model.Subscription
-	query := r.db.Model(&model.Subscription{})
+	query := r.db.WithContext(ctx).Model(&model.Subscription{})
 
 	if filter.UserID != "" {
 		query = query.Where("user_id = ?", filter.UserID)
@@ -85,11 +86,11 @@ func (r *PostgresSubscriptionRepository) GetAll(filter SubscriptionFilter) ([]*m
 	if filter.ServiceName != "" {
 		query = query.Where("service_name = ?", filter.ServiceName)
 	}
-	if !filter.From.IsZero() && !filter.To.IsZero() {
-		query = query.Where(`
-			start_date <= date_trunc('month', ?) AND
-			(end_date IS NULL OR end_date >= date_trunc('month', ?))`,
-			filter.To, filter.From)
+	if !filter.From.IsZero() {
+		query = query.Where("(end_date IS NULL OR end_date >= date_trunc('month', ?))", filter.From)
+	}
+	if !filter.To.IsZero() {
+		query = query.Where("start_date <= date_trunc('month', ?)", filter.To)
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -113,7 +114,7 @@ func (r *PostgresSubscriptionRepository) GetAll(filter SubscriptionFilter) ([]*m
 	return subs, total, nil
 }
 
-func (r *PostgresSubscriptionRepository) GetSum(filter SumFilter) (int, error) {
+func (r *PostgresSubscriptionRepository) GetSum(ctx context.Context, filter SumFilter) (int, error) {
 	if filter.From.IsZero() || filter.To.IsZero() {
 		return 0, fmt.Errorf("from/to are required")
 	}
@@ -123,7 +124,7 @@ WITH params AS (
   SELECT date_trunc('month', @from::date) AS f, date_trunc('month', @to::date) AS t
 ),
 base AS (
-  SELECT s.id, s.price,
+  SELECT s.id, s.user_id, s.service_name, s.price,
          date_trunc('month', s.start_date) AS s,
          date_trunc('month', COALESCE(s.end_date, (SELECT t FROM params))) AS e
   FROM subscriptions s
@@ -148,23 +149,23 @@ months AS (
 )
 SELECT COALESCE(SUM(price * m), 0) AS sum FROM months;
 `
-	where := "1=1"
+	where := ""
 	args := map[string]interface{}{
 		"from": filter.From.Format("2006-01-02"),
 		"to":   filter.To.Format("2006-01-02"),
 	}
 	if filter.UserID != "" {
-		where += " AND user_id = @user_id"
+		where += " AND b.user_id = @user_id"
 		args["user_id"] = filter.UserID
 	}
 	if filter.ServiceName != "" {
-		where += " AND service_name = @service_name"
+		where += " AND b.service_name = @service_name"
 		args["service_name"] = filter.ServiceName
 	}
 
 	raw := fmt.Sprintf(sql, where)
 	var sum int
-	tx := r.db.Raw(raw, args).Scan(&sum)
+	tx := r.db.WithContext(ctx).Raw(raw, args).Scan(&sum)
 	if tx.Error != nil {
 		return 0, fmt.Errorf("failed to get sum: %w", tx.Error)
 	}
