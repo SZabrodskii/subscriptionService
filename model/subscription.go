@@ -1,10 +1,12 @@
 package model
 
-import "time"
+import (
+	"time"
+)
 
 type Subscription struct {
-	ID          string     `gorm:"type:uuid;default:gen_random_uuid();primary_key" json:"id"`
-	ServiceName string     `dorm:"not null" json:"service_name"`
+	ID          string     `gorm:"type:uuid;default:gen_random_uuid();primaryKey" json:"id"`
+	ServiceName string     `gorm:"type:varchar(100);not null" json:"service_name"`
 	Price       int        `gorm:"not null" json:"price"`
 	UserID      string     `gorm:"type:uuid;not null" json:"user_id"`
 	StartDate   time.Time  `gorm:"type:date;not null" json:"start_date"`
