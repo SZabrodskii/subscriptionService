@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go.uber.org/fx"
@@ -24,29 +25,29 @@ type subscriptionService struct {
 }
 
 type SubscriptionServiceInterface interface {
-	Create(req CreateSubscriptionRequest) (*model.Subscription, error)
-	GetByID(id string) (*model.Subscription, error)
-	Update(id string, req UpdateSubscriptionRequest) (*model.Subscription, error)
-	Delete(id string) error
-	GetAll(filter repository.SubscriptionFilter) ([]*model.Subscription, int64, error)
-	GetSum(filter repository.SumFilter) (int, error)
+	Create(ctx context.Context, req CreateSubscriptionRequest) (*model.Subscription, error)
+	GetByID(ctx context.Context, id string) (*model.Subscription, error)
+	Update(ctx context.Context, id string, req UpdateSubscriptionRequest) (*model.Subscription, error)
+	Delete(ctx context.Context, id string) error
+	GetAll(ctx context.Context, filter repository.SubscriptionFilter) ([]*model.Subscription, int64, error)
+	GetSum(ctx context.Context, filter repository.SumFilter) (int, error)
 }
 
 func NewSubscriptionService(repo repository.SubscriptionRepository, logger *zap.Logger, months utils.MonthParser) SubscriptionServiceInterface {
 	return &subscriptionService{repo: repo, logger: logger, months: months}
 }
 
-func (s *subscriptionService) Create(req CreateSubscriptionRequest) (*model.Subscription, error) {
+func (s *subscriptionService) Create(ctx context.Context, req CreateSubscriptionRequest) (*model.Subscription, error) {
 	startDate, err := s.months.Parse(req.StartDate)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid start_date format (use YYYY-MM or MM-YYYY)", ErrValidation)
+		return nil, fmt.Errorf("%w: invalid start_date format (use YYYY-MM, MM-YYYY or YYYY-MM-DD)", ErrValidation)
 	}
 
 	var endDate *time.Time
 	if req.EndDate != nil && *req.EndDate != "" {
 		ed, err := s.months.Parse(*req.EndDate)
 		if err != nil {
-			return nil, fmt.Errorf("%w: invalid end_date format (use YYYY-MM or MM-YYYY)", ErrValidation)
+			return nil, fmt.Errorf("%w: invalid end_date format (use YYYY-MM, MM-YYYY or YYYY-MM-DD)", ErrValidation)
 		}
 		if ed.Before(startDate) {
 			return nil, fmt.Errorf("%w: end_date must be >= start_date (month precision)", ErrValidation)
@@ -62,7 +63,7 @@ func (s *subscriptionService) Create(req CreateSubscriptionRequest) (*model.Subs
 		EndDate:     endDate,
 	}
 
-	if err := s.repo.Create(sub); err != nil {
+	if err := s.repo.Create(ctx, sub); err != nil {
 		return nil, fmt.Errorf("failed to create subscription: %w", err)
 	}
 	s.logger.Info("subscription_created",
@@ -75,12 +76,12 @@ func (s *subscriptionService) Create(req CreateSubscriptionRequest) (*model.Subs
 
 }
 
-func (s *subscriptionService) GetByID(id string) (*model.Subscription, error) {
-	return s.repo.GetByID(id)
+func (s *subscriptionService) GetByID(ctx context.Context, id string) (*model.Subscription, error) {
+	return s.repo.GetByID(ctx, id)
 }
 
-func (s *subscriptionService) Update(id string, req UpdateSubscriptionRequest) (*model.Subscription, error) {
-	existing, err := s.repo.GetByID(id)
+func (s *subscriptionService) Update(ctx context.Context, id string, req UpdateSubscriptionRequest) (*model.Subscription, error) {
+	existing, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get subscription: %w", err)
 	}
@@ -103,7 +104,7 @@ func (s *subscriptionService) Update(id string, req UpdateSubscriptionRequest) (
 		}
 		sd, err := s.months.Parse(*req.StartDate)
 		if err != nil {
-			return nil, fmt.Errorf("%w: invalid start_date format (use YYYY-MM or MM-YYYY)", ErrValidation)
+			return nil, fmt.Errorf("%w: invalid start_date format (use YYYY-MM, MM-YYYY or YYYY-MM-DD)", ErrValidation)
 		}
 		newStart = sd
 	}
@@ -113,7 +114,7 @@ func (s *subscriptionService) Update(id string, req UpdateSubscriptionRequest) (
 		} else {
 			ed, err := s.months.Parse(*req.EndDate)
 			if err != nil {
-				return nil, fmt.Errorf("%w: invalid end_date format (use YYYY-MM or MM-YYYY)", ErrValidation)
+				return nil, fmt.Errorf("%w: invalid end_date format (use YYYY-MM, MM-YYYY or YYYY-MM-DD)", ErrValidation)
 			}
 			newEnd = &ed
 		}
@@ -126,7 +127,7 @@ func (s *subscriptionService) Update(id string, req UpdateSubscriptionRequest) (
 	existing.StartDate = newStart
 	existing.EndDate = newEnd
 
-	if err := s.repo.Update(existing); err != nil {
+	if err := s.repo.Update(ctx, existing); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, repository.ErrNotFound
 		}
@@ -136,8 +137,8 @@ func (s *subscriptionService) Update(id string, req UpdateSubscriptionRequest) (
 	return existing, nil
 }
 
-func (s *subscriptionService) Delete(id string) error {
-	if err := s.repo.Delete(id); err != nil {
+func (s *subscriptionService) Delete(ctx context.Context, id string) error {
+	if err := s.repo.Delete(ctx, id); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return repository.ErrNotFound
 		}
@@ -147,10 +148,10 @@ func (s *subscriptionService) Delete(id string) error {
 	return nil
 }
 
-func (s *subscriptionService) GetAll(filter repository.SubscriptionFilter) ([]*model.Subscription, int64, error) {
-	return s.repo.GetAll(filter)
+func (s *subscriptionService) GetAll(ctx context.Context, filter repository.SubscriptionFilter) ([]*model.Subscription, int64, error) {
+	return s.repo.GetAll(ctx, filter)
 }
 
-func (s *subscriptionService) GetSum(filter repository.SumFilter) (int, error) {
-	return s.repo.GetSum(filter)
+func (s *subscriptionService) GetSum(ctx context.Context, filter repository.SumFilter) (int, error) {
+	return s.repo.GetSum(ctx, filter)
 }
