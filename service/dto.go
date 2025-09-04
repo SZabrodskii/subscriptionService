@@ -1,15 +1,16 @@
 package service
 
 type CreateSubscriptionRequest struct {
-	ServiceName string  `json:"service_name" binding:"required"`
+	ServiceName string  `json:"service_name" binding:"required,max=100"`
 	Price       int     `json:"price" binding:"required,min=0"`
 	UserID      string  `json:"user_id" binding:"required,uuid"`
-	StartDate   string  `json:"start_date" binding:"required,datetime=2006-01"`
-	EndDate     *string `json:"end_date,omitempty" binding:"omitempty,datetime=2006-01"`
+	StartDate   string  `json:"start_date" binding:"required"`
+	EndDate     *string `json:"end_date,omitempty"`
 }
 
 type UpdateSubscriptionRequest struct {
-	ServiceName *string `json:"service_name,omitempty" binding:"omitempty,required_with=Price"`
+	ServiceName *string `json:"service_name,omitempty" binding:"omitempty,max=100"`
 	Price       *int    `json:"price,omitempty" binding:"omitempty,min=0"`
-	EndDate     *string `json:"end_date" binding:"omitempty,datetime=2006-01"`
+	StartDate   *string `json:"start_date,omitempty"`
+	EndDate     *string `json:"end_date,omitempty"`
 }

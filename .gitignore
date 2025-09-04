@@ -1,0 +1,43 @@
+# Binaries
+*.exe
+*.dll
+*.so
+*.dylib
+server
+/out/
+bin/
+build/
+
+# Tests/Coverage
+*.test
+*.out
+coverage.*
+coverage/
+*.cov
+
+# Vendor
+vendor/
+
+# IDE/Editor
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Env/Secrets
+.env
+.env.*
+!.env.example
+
+# Swagger generated artifacts (keep docs.go)
+docs/swagger.json
+docs/swagger.yaml
+
+# Docker artifacts
+docker-data/
