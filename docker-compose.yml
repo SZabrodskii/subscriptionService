@@ -1,11 +1,8 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:15
     restart: unless-stopped
-    env_file:
-      - .env
+    env_file: [.env]
     environment:
       PGDATA: /var/lib/postgresql/data/pgdata
       POSTGRES_DB: ${DB_NAME}
@@ -15,19 +12,23 @@ services:
       - "${DB_PORT}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   app:
     build:
       context: .
       dockerfile: Dockerfile
     restart: on-failure
-    env_file:
-      - .env
+    env_file: [.env]
     ports:
       - "${PORT}:8040"
     depends_on:
-      - db
-    command: ["./server"]
+      db:
+        condition: service_healthy
 
 volumes:
   db_data:
