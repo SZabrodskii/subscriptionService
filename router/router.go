@@ -1,62 +1,97 @@
-package handler
+package router
 
 import (
-	"fmt"
+	"context"
+	"errors"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"go.uber.org/fx"
 	"go.uber.org/zap"
+	"net/http"
 	"subService/config"
-	_ "subService/docs"
+	docs "subService/docs"
+	"subService/handler"
+	"subService/middleware"
+	"time"
 )
 
-type Router struct {
-	engine  *gin.Engine
-	cfg     *config.Config
-	logger  *zap.Logger
-	handler *SubscriptionHandler
+type Server struct {
+	engine *gin.Engine
+	http   *http.Server
+	cfg    *config.Config
+	logger *zap.Logger
 }
 
-func NewRouter(logger *zap.Logger) *gin.Engine {
+func NewServer(
+	cfg *config.Config,
+	logger *zap.Logger,
+	h *handler.SubscriptionHandler,
+	reqID *middleware.RequestIDMiddleware,
+	logMw *middleware.LogMiddleware,
+) *Server {
+	if cfg.AppEnv == "production" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
 	r := gin.New()
-	r.Use(gin.Recovery())
-	r.Use(zapMiddleware(logger))
+	r.Use(gin.Recovery(), reqID.Handler(), logMw.Handler())
+
+	docs.SwaggerInfo.BasePath = "/api/v1"
 
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(
 		swaggerFiles.Handler,
 		ginSwagger.URL("/swagger/doc.json"),
+		ginSwagger.DefaultModelsExpandDepth(-1),
 	))
 
-	return r
-}
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
 
-func RegisterRoutes(r *gin.Engine, h *SubscriptionHandler) {
 	h.Register(r)
-}
 
-func RunHTTP(r *gin.Engine, cfg *config.Config) error {
-	addr := fmt.Sprintf(":%d", cfg.Port)
-	return r.Run(addr)
-}
-
-func zapMiddleware(l *zap.Logger) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-		method := c.Request.Method
-		start := zap.Now()
-
-		c.Next()
-
-		latency := zap.Since(start)
-		status := c.Writer.Status()
-
-		l.Info(
-			"http_request",
-			zap.String("method", method),
-			zap.String("path", path),
-			zap.Int("status", status),
-			zap.Duration("latency", latency),
-			zap.String("client_ip", c.ClientIP()),
-		)
+	srv := &http.Server{
+		Addr:         cfg.Addr(),
+		Handler:      r,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
+
+	return &Server{
+		engine: r,
+		http:   srv,
+		cfg:    cfg,
+		logger: logger,
+	}
+}
+
+func Module() fx.Option {
+	return fx.Options(
+		fx.Provide(NewServer),
+		fx.Invoke(func(lc fx.Lifecycle, s *Server, logger *zap.Logger) {
+			lc.Append(fx.Hook{
+				OnStart: func(ctx context.Context) error {
+					s.logger.Info("http server starting", zap.String("addr", s.cfg.Addr()))
+					go func() {
+						if err := s.http.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+							s.logger.Fatal("http server error", zap.Error(err))
+						}
+					}()
+					return nil
+				},
+				OnStop: func(ctx context.Context) error {
+					s.logger.Info("http server stopping")
+					stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					defer cancel()
+					if err := s.http.Shutdown(stopCtx); err != nil {
+						s.logger.Error("http server shutdown error", zap.Error(err))
+					}
+					_ = logger.Sync()
+					return nil
+				},
+			})
+		}),
+	)
 }
